@@ -94,3 +94,9 @@ class RedisKeys:
 
     def scheduler_heartbeat(self, scheduler_id: str) -> str:
         return f"{self.scheduler_heartbeat_prefix}{scheduler_id}"
+
+    def dashboard_session(self, token_digest: str) -> str:
+        return f"{self.prefix}:dashboard:session:{token_digest}"
+
+    def dashboard_login_rate_limit(self, key_digest: str) -> str:
+        return f"{self.prefix}:dashboard:rl:{key_digest}"

@@ -145,6 +145,10 @@ class TaskRepository:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         task_type: str | None = None,
+        task_id: uuid.UUID | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
+        sort_by: str = "created_at",
         order: SortOrder = SortOrder.DESC,
     ) -> tuple[list[Task], int]:
         """Return paginated tasks and total matching count using SQL filtering."""
@@ -155,6 +159,12 @@ class TaskRepository:
             predicates.append(Task.priority == priority.value)
         if task_type is not None:
             predicates.append(Task.task_type == task_type)
+        if task_id is not None:
+            predicates.append(Task.id == task_id)
+        if created_after is not None:
+            predicates.append(Task.created_at >= created_after)
+        if created_before is not None:
+            predicates.append(Task.created_at <= created_before)
 
         count_stmt = select(func.count()).select_from(Task)
         items_stmt = select(Task)
@@ -163,16 +173,155 @@ class TaskRepository:
             count_stmt = count_stmt.where(*predicates)
             items_stmt = items_stmt.where(*predicates)
 
+        sort_column_map = {
+            "created_at": Task.created_at,
+            "updated_at": Task.updated_at,
+            "priority": Task.priority,
+            "status": Task.status,
+            "retry_count": Task.retry_count,
+        }
+        primary_col = sort_column_map.get(sort_by, Task.created_at)
         order_clauses = (
-            (Task.created_at.asc(), Task.id.asc())
+            (primary_col.asc(), Task.id.asc())
             if order is SortOrder.ASC
-            else (Task.created_at.desc(), Task.id.desc())
+            else (primary_col.desc(), Task.id.desc())
         )
         items_stmt = items_stmt.order_by(*order_clauses).limit(limit).offset(offset)
 
         total = int((await self._session.execute(count_stmt)).scalar_one())
         items = list((await self._session.execute(items_stmt)).scalars().all())
         return items, total
+
+    async def list_running_by_worker(self, worker_id: str, *, limit: int = 50) -> list[Task]:
+        """Return active RUNNING tasks currently assigned to worker_id."""
+        stmt = (
+            select(Task)
+            .where(
+                Task.assigned_worker_id == worker_id,
+                Task.status == TaskStatus.RUNNING.value,
+            )
+            .order_by(Task.started_at.desc(), Task.id.asc())
+            .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_by_status(self) -> dict[str, int]:
+        """Return task counts grouped by status."""
+        stmt = select(Task.status, func.count()).group_by(Task.status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(st): int(cnt) for st, cnt in rows}
+
+    async def count_by_priority(self) -> dict[str, int]:
+        """Return task counts grouped by priority."""
+        stmt = select(Task.priority, func.count()).group_by(Task.priority)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(pr): int(cnt) for pr, cnt in rows}
+
+    async def list_distinct_task_types(self, *, limit: int = 100) -> list[str]:
+        """Return sorted distinct task_type names present in the tasks table."""
+        stmt = select(Task.task_type).distinct().order_by(Task.task_type.asc()).limit(limit)
+        return [str(val) for val in (await self._session.execute(stmt)).scalars().all()]
+
+    async def average_queue_wait_ms(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+        sample_limit: int = 2000,
+    ) -> float | None:
+        """Compute average queue wait time (started_at - enqueued_at) in ms."""
+        dialect = self._session.get_bind().dialect.name
+        if dialect == "postgresql":
+            stmt = select(
+                func.avg(func.extract("epoch", Task.started_at - Task.enqueued_at) * 1000.0)
+            ).where(
+                Task.started_at.is_not(None),
+                Task.enqueued_at.is_not(None),
+                Task.started_at >= since,
+                Task.started_at >= Task.enqueued_at,
+            )
+            if until is not None:
+                stmt = stmt.where(Task.started_at <= until)
+            val = (await self._session.execute(stmt)).scalar_one_or_none()
+            return round(float(val), 2) if val is not None else None
+
+        sample_stmt = (
+            select(Task.enqueued_at, Task.started_at)
+            .where(
+                Task.started_at.is_not(None),
+                Task.enqueued_at.is_not(None),
+                Task.started_at >= since,
+            )
+            .limit(sample_limit)
+        )
+        if until is not None:
+            sample_stmt = sample_stmt.where(Task.started_at <= until)
+        rows = (await self._session.execute(sample_stmt)).all()
+        waits: list[float] = []
+        for enq, st in rows:
+            if enq is not None and st is not None and st >= enq:
+                waits.append((st - enq).total_seconds() * 1000.0)
+        return round(sum(waits) / len(waits), 2) if waits else None
+
+    async def count_outcomes_in_buckets(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        bucket_seconds: int,
+    ) -> list[tuple[datetime, int, int, int]]:
+        """Aggregate (bucket_start, created, succeeded, failed_or_dlq) using SQL."""
+        dialect = self._session.get_bind().dialect.name
+        if dialect == "postgresql":
+            # Compute integer bucket index in SQL so no full task history loads into memory.
+            epoch_expr = func.extract("epoch", Task.created_at)
+            bucket_idx = func.floor((epoch_expr - since.timestamp()) / bucket_seconds)
+            stmt = (
+                select(
+                    bucket_idx.label("b_idx"),
+                    func.count().label("total"),
+                    func.count().filter(Task.status == TaskStatus.SUCCEEDED.value).label("succ"),
+                    func.count().filter(Task.status == TaskStatus.DEAD_LETTER.value).label("dlq"),
+                )
+                .where(Task.created_at >= since, Task.created_at <= until)
+                .group_by(bucket_idx)
+                .order_by(bucket_idx.asc())
+            )
+            rows = (await self._session.execute(stmt)).all()
+            out: list[tuple[datetime, int, int, int]] = []
+            from datetime import UTC, timedelta
+
+            for b_idx, total, succ, dlq in rows:
+                idx = int(float(str(b_idx)))
+                b_start = since.astimezone(UTC) + timedelta(seconds=idx * bucket_seconds)
+                out.append((b_start, int(str(total)), int(str(succ)), int(str(dlq))))
+            return out
+
+        # Bounded SQLite fallback for unit tests.
+        stmt_sq = (
+            select(Task.created_at, Task.status)
+            .where(Task.created_at >= since, Task.created_at <= until)
+            .order_by(Task.created_at.asc())
+            .limit(5000)
+        )
+        sq_rows = (await self._session.execute(stmt_sq)).all()
+        from datetime import UTC, timedelta
+
+        buckets: dict[int, list[int]] = {}
+        since_utc = since.astimezone(UTC)
+        for created_at, st in sq_rows:
+            ct = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=UTC)
+            idx = max(0, int((ct - since_utc).total_seconds() // bucket_seconds))
+            slot = buckets.setdefault(idx, [0, 0, 0])
+            slot[0] += 1
+            if st == TaskStatus.SUCCEEDED.value:
+                slot[1] += 1
+            elif st == TaskStatus.DEAD_LETTER.value:
+                slot[2] += 1
+        return [
+            (since_utc + timedelta(seconds=idx * bucket_seconds), vals[0], vals[1], vals[2])
+            for idx, vals in sorted(buckets.items())
+        ]
 
     async def mark_enqueued(
         self,

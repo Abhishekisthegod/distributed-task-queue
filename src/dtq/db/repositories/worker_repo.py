@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -197,3 +197,55 @@ class WorkerRepository:
             .execution_options(synchronize_session="fetch")
         )
         return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def get_by_id(self, worker_id: str) -> Worker | None:
+        """Fetch a single worker record by ID."""
+        stmt = select(Worker).where(Worker.id == worker_id)
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def list_workers(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        status: WorkerStatus | None = None,
+    ) -> tuple[list[Worker], int]:
+        """Return paginated worker records and total count."""
+        count_stmt = select(func.count()).select_from(Worker)
+        items_stmt = select(Worker)
+        if status is not None:
+            count_stmt = count_stmt.where(Worker.status == status.value)
+            items_stmt = items_stmt.where(Worker.status == status.value)
+        items_stmt = (
+            items_stmt.order_by(Worker.last_heartbeat_at.desc(), Worker.id.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        total = int((await self._session.execute(count_stmt)).scalar_one())
+        items = list((await self._session.execute(items_stmt)).scalars().all())
+        return items, total
+
+    async def list_non_stopped(self, *, limit: int = 500) -> list[Worker]:
+        """Return non-STOPPED worker rows for live vs. historical health classification."""
+        stmt = (
+            select(Worker)
+            .where(Worker.status != WorkerStatus.STOPPED.value)
+            .order_by(Worker.last_heartbeat_at.desc(), Worker.id.asc())
+            .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_by_status(self) -> dict[str, int]:
+        """Return worker counts grouped by persisted status."""
+        stmt = select(Worker.status, func.count()).group_by(Worker.status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(status): int(cnt) for status, cnt in rows}
+
+    async def aggregate_counters(self) -> tuple[int, int]:
+        """Return aggregate (tasks_succeeded, tasks_failed) across all workers."""
+        stmt = select(
+            func.coalesce(func.sum(Worker.tasks_succeeded), 0),
+            func.coalesce(func.sum(Worker.tasks_failed), 0),
+        )
+        row = (await self._session.execute(stmt)).one()
+        return int(row[0]), int(row[1])

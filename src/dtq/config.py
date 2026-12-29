@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "dtq"
-    redis_connect_timeout_seconds: float = Field(default=3.0, gt=0)
+    redis_connect_timeout_seconds: float = Field(default=5.0, gt=0)
+    redis_socket_timeout_seconds: float = Field(default=5.0, gt=0)
     redis_terminal_state_ttl_seconds: int = Field(default=86400, ge=60)
     redis_notify_max_length: int = Field(default=64, ge=1)
 
@@ -78,6 +79,55 @@ class Settings(BaseSettings):
     worker_health_stale_after_seconds: float = Field(default=30.0, gt=0)
     scheduler_heartbeat_ttl_seconds: int = Field(default=15, ge=3)
     reconstruct_batch_size: int = Field(default=200, ge=1, le=2000)
+
+    # Phase 6 dashboard, auth, SSE, and metrics
+    dashboard_enabled: bool = True
+    dashboard_session_ttl: int = Field(default=28800, ge=60, le=604800)
+    dashboard_cookie_secure: bool | None = None
+    dashboard_session_cookie_name: str = Field(default="dtq_session", min_length=1, max_length=64)
+    dashboard_bootstrap_admin_username: str = ""
+    dashboard_bootstrap_admin_password: SecretStr = SecretStr("")
+    dashboard_bootstrap_admin_password_hash: str = ""
+    dashboard_viewer_username: str = ""
+    dashboard_viewer_password: SecretStr = SecretStr("")
+    dashboard_viewer_password_hash: str = ""
+    dashboard_login_rate_limit: int = Field(default=10, ge=1, le=200)
+    dashboard_login_rate_window_seconds: int = Field(default=300, ge=10, le=3600)
+    dashboard_csrf_enabled: bool = True
+
+    metrics_enabled: bool = True
+    metrics_cache_ttl_seconds: float = Field(default=5.0, gt=0)
+    metrics_auth_required: bool | None = None
+    metrics_api_key: SecretStr = SecretStr("")
+
+    sse_poll_interval_seconds: float = Field(default=1.0, gt=0)
+    sse_keepalive_seconds: float = Field(default=15.0, gt=0)
+    sse_max_batch_size: int = Field(default=100, ge=1, le=500)
+    sse_max_connections: int = Field(default=50, ge=1, le=500)
+    sse_cursor_lookback_ids: int = Field(default=200, ge=10, le=5000)
+    sse_gap_ttl_seconds: float = Field(default=60.0, gt=0)
+
+    @property
+    def effective_dashboard_cookie_secure(self) -> bool:
+        """Default Secure cookie flag to True in staging/production."""
+        if self.dashboard_cookie_secure is not None:
+            return self.dashboard_cookie_secure
+        return self.app_env in {"production", "staging"}
+
+    @property
+    def effective_metrics_auth_required(self) -> bool:
+        """Default /metrics auth to required in staging/production."""
+        if self.metrics_auth_required is not None:
+            return self.metrics_auth_required
+        return self.app_env in {"production", "staging"}
+
+    @property
+    def effective_metrics_api_key(self) -> str:
+        """Return explicit METRICS_API_KEY, falling back to API_KEY."""
+        explicit = self.metrics_api_key.get_secret_value().strip()
+        if explicit:
+            return explicit
+        return self.api_key.get_secret_value().strip()
 
     def parsed_retryable_exception_types(self) -> frozenset[str]:
         """Parse comma-separated exception class names configured as retryable."""
@@ -126,6 +176,34 @@ class Settings(BaseSettings):
             raise ValueError(
                 "WORKER_HEALTH_STALE_AFTER_SECONDS must be greater than "
                 "WORKER_HEARTBEAT_TTL_SECONDS."
+            )
+        admin_user = self.dashboard_bootstrap_admin_username.strip()
+        admin_pw = self.dashboard_bootstrap_admin_password.get_secret_value()
+        admin_hash = self.dashboard_bootstrap_admin_password_hash.strip()
+        if admin_user and not (admin_pw or admin_hash):
+            raise ValueError(
+                "DASHBOARD_BOOTSTRAP_ADMIN_PASSWORD or DASHBOARD_BOOTSTRAP_ADMIN_PASSWORD_HASH "
+                "must be set when DASHBOARD_BOOTSTRAP_ADMIN_USERNAME is configured."
+            )
+        if (admin_pw or admin_hash) and not admin_user:
+            raise ValueError(
+                "DASHBOARD_BOOTSTRAP_ADMIN_USERNAME must be set when admin credentials are given."
+            )
+        viewer_user = self.dashboard_viewer_username.strip()
+        viewer_pw = self.dashboard_viewer_password.get_secret_value()
+        viewer_hash = self.dashboard_viewer_password_hash.strip()
+        if viewer_user and not (viewer_pw or viewer_hash):
+            raise ValueError(
+                "DASHBOARD_VIEWER_PASSWORD or DASHBOARD_VIEWER_PASSWORD_HASH "
+                "must be set when DASHBOARD_VIEWER_USERNAME is configured."
+            )
+        if (viewer_pw or viewer_hash) and not viewer_user:
+            raise ValueError(
+                "DASHBOARD_VIEWER_USERNAME must be set when viewer credentials are given."
+            )
+        if admin_user and viewer_user and admin_user.lower() == viewer_user.lower():
+            raise ValueError(
+                "DASHBOARD_BOOTSTRAP_ADMIN_USERNAME and DASHBOARD_VIEWER_USERNAME must differ."
             )
         self.parsed_worker_queues()
         return self

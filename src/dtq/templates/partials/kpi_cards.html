@@ -1,0 +1,71 @@
+{% set q = summary.queue_depths %}
+<div class="kpi-grid">
+  <div class="kpi-card">
+    <span class="kpi-label">Total Tasks</span>
+    <span class="kpi-value">{{ summary.tasks_total }}</span>
+    <span class="kpi-sub">PG authoritative</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Pending</span>
+    <span class="kpi-value">{{ summary.tasks_by_status.get('PENDING', 0) }}</span>
+    <span class="kpi-sub">Awaiting outbox</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Queued</span>
+    <span class="kpi-value">{{ summary.tasks_by_status.get('QUEUED', 0) }}</span>
+    <span class="kpi-sub">
+      {% if q is not none %}H:{{ q.get('HIGH', 0) }} M:{{ q.get('MEDIUM', 0) }} L:{{ q.get('LOW', 0) }}{% else %}Broker unavailable{% endif %}
+    </span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Running</span>
+    <span class="kpi-value">{{ summary.tasks_by_status.get('RUNNING', 0) }}</span>
+    <span class="kpi-sub">{% if q is not none %}Inflight: {{ q.get('inflight', 0) }}{% else %}Broker unavailable{% endif %}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Retrying</span>
+    <span class="kpi-value">{{ summary.tasks_by_status.get('RETRYING', 0) }}</span>
+    <span class="kpi-sub">{% if q is not none %}Delayed: {{ q.get('delayed', 0) }}{% else %}24h retries: {{ summary.retries_24h }}{% endif %}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Succeeded</span>
+    <span class="kpi-value text-success">{{ summary.tasks_by_status.get('SUCCEEDED', 0) }}</span>
+    <span class="kpi-sub">{{ summary.recent_throughput_15m_per_min }}/min (15m)</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Failed Attempts (1h)</span>
+    <span class="kpi-value text-danger">{{ summary.failed_attempts_1h }}</span>
+    <span class="kpi-sub">{{ summary.failed_tasks_1h }} tasks · Rate: {{ summary.recent_failure_rate_1h_pct }}%</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Dead Letter</span>
+    <span class="kpi-value text-danger">{{ summary.dlq_by_status.get('UNRESOLVED', 0) }}</span>
+    <span class="kpi-sub">Total DLQ rows: {{ summary.tasks_by_status.get('DEAD_LETTER', 0) }}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Active Workers</span>
+    <span class="kpi-value">{{ summary.active_workers }}</span>
+    <span class="kpi-sub">Unhealthy: {{ summary.unhealthy_workers }}{% if summary.historical_unhealthy_workers %} · Historical: {{ summary.historical_unhealthy_workers }}{% endif %}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Active Schedulers</span>
+    <span class="kpi-value">{% if summary.active_schedulers is not none %}{{ summary.active_schedulers }}{% else %}—{% endif %}</span>
+    <span class="kpi-sub">{% if summary.broker_available %}Redis heartbeats{% else %}Broker unavailable{% endif %}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Duration p50 / p95</span>
+    <span class="kpi-value" style="font-size:20px;">{{ summary.p50_duration_1h_ms|fmt_ms }} / {{ summary.p95_duration_1h_ms|fmt_ms }}</span>
+    <span class="kpi-sub">Last 1h attempts</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Infrastructure</span>
+    <span class="kpi-value" style="font-size:18px;">
+      {% if summary.db_available and summary.broker_available %}
+      <span class="text-success">Healthy</span>
+      {% else %}
+      <span class="text-danger">Degraded</span>
+      {% endif %}
+    </span>
+    <span class="kpi-sub">PG: {{ 'OK' if summary.db_available else 'DOWN' }} · Redis: {{ 'OK' if summary.broker_available else 'DOWN' }}</span>
+  </div>
+</div>

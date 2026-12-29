@@ -50,9 +50,28 @@ def test_max_backoff_must_be_gte_base_backoff() -> None:
 
 
 def test_redis_broker_settings_defaults_and_bounds() -> None:
+    from dtq.broker.client import RedisManager
+
     cfg = Settings(_env_file=None)
+    assert cfg.redis_connect_timeout_seconds == 5.0
+    assert cfg.redis_socket_timeout_seconds == 5.0
     assert cfg.redis_terminal_state_ttl_seconds == 86400
     assert cfg.redis_notify_max_length == 64
+
+    custom = Settings(
+        _env_file=None,
+        redis_connect_timeout_seconds=2.5,
+        redis_socket_timeout_seconds=7.5,
+    )
+    mgr = RedisManager(custom)
+    assert mgr.pool.connection_kwargs["socket_connect_timeout"] == 2.5
+    assert mgr.pool.connection_kwargs["socket_timeout"] == 7.5
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, redis_connect_timeout_seconds=0)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, redis_socket_timeout_seconds=0)
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, redis_terminal_state_ttl_seconds=10)

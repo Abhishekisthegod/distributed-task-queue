@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title">Historical Analytics</h2>
+      <div class="panel-sub">PostgreSQL SQL aggregations ({{ analytics.since.strftime('%Y-%m-%d %H:%M') }} → {{ analytics.until.strftime('%Y-%m-%d %H:%M') }} UTC) — distinct from live Redis snapshots</div>
+    </div>
+    <div class="range-tabs">
+      {% for rk, label in [('15m', '15m'), ('1h', '1h'), ('24h', '24h'), ('7d', '7d')] %}
+      <a class="btn btn-sm {% if analytics.range_key == rk %}btn-primary{% endif %}" href="/dashboard/analytics?range={{ rk }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <form class="filter-bar" method="get" action="/dashboard/analytics">
+    <input type="hidden" name="range" value="custom">
+    <div class="field">
+      <label for="a-start">Custom Start (ISO UTC)</label>
+      <input id="a-start" name="start" type="text" value="{{ start_raw }}" placeholder="2026-12-28T00:00:00Z" style="width:210px;">
+    </div>
+    <div class="field">
+      <label for="a-end">Custom End (ISO UTC)</label>
+      <input id="a-end" name="end" type="text" value="{{ end_raw }}" placeholder="2026-12-29T23:59:59Z" style="width:210px;">
+    </div>
+    <button class="btn btn-primary" type="submit">Apply Range</button>
+  </form>
+
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <span class="kpi-label">Throughput</span>
+      <span class="kpi-value">{{ analytics.throughput_per_minute }}</span>
+      <span class="kpi-sub">Succeeded attempts / min</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Duration p50 / p95 / p99</span>
+      <span class="kpi-value" style="font-size:18px;">{{ analytics.p50_duration_ms|fmt_ms }} / {{ analytics.p95_duration_ms|fmt_ms }} / {{ analytics.p99_duration_ms|fmt_ms }}</span>
+      <span class="kpi-sub">{{ analytics.total_attempts }} attempts</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Avg Queue Wait</span>
+      <span class="kpi-value">{{ analytics.avg_queue_wait_ms|fmt_ms }}</span>
+      <span class="kpi-sub">started_at − enqueued_at</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Failure Rate</span>
+      <span class="kpi-value text-danger">{{ analytics.failure_rate_pct }}%</span>
+      <span class="kpi-sub">{{ analytics.failed_attempts }} failed · {{ analytics.timed_out_attempts }} timeout</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Retry Rate</span>
+      <span class="kpi-value">{{ analytics.retry_rate_pct }}%</span>
+      <span class="kpi-sub">{{ analytics.retries_scheduled }} scheduled retries</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">DLQ Rate</span>
+      <span class="kpi-value text-danger">{{ analytics.dlq_rate_pct }}%</span>
+      <span class="kpi-sub">{{ analytics.dlq_escalations }} escalations</span>
+    </div>
+  </div>
+</section>
+
+<div class="chart-grid">
+  <section class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Task Volume &amp; Outcomes Over Time</h2>
+      <span class="panel-sub">{{ analytics.bucket_seconds }}s SQL buckets</span>
+    </div>
+    <div class="chart-box"><canvas id="chart-throughput"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header"><h2 class="panel-title">Duration Percentiles</h2></div>
+    <div class="chart-box"><canvas id="chart-percentiles"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header"><h2 class="panel-title">Succeeded vs Failed Attempts</h2></div>
+    <div class="chart-box"><canvas id="chart-success-failure"></canvas></div>
+  </section>
+</div>
+
+<script type="application/json" id="dtq-chart-data">{{ chart_payload|tojson }}</script>
+{% endblock %}

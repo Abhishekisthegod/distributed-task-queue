@@ -184,3 +184,36 @@ class DeadLetterRepository:
             .execution_options(populate_existing=True, synchronize_session="fetch")
         )
         return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def mark_discarded_if_unresolved(
+        self,
+        task_id: uuid.UUID,
+        *,
+        resolved_by: str | None = None,
+        notes: str | None = None,
+        now: datetime | None = None,
+    ) -> DeadLetterTask | None:
+        """Atomically transition an UNRESOLVED DLQ entry to DISCARDED."""
+        timestamp = now or utc_now()
+        stmt = (
+            update(DeadLetterTask)
+            .where(
+                DeadLetterTask.task_id == task_id,
+                DeadLetterTask.dlq_status == DLQStatus.UNRESOLVED.value,
+            )
+            .values(
+                dlq_status=DLQStatus.DISCARDED.value,
+                resolved_at=timestamp,
+                resolved_by=resolved_by,
+                notes=notes if notes is not None else DeadLetterTask.notes,
+            )
+            .returning(DeadLetterTask)
+            .execution_options(populate_existing=True, synchronize_session="fetch")
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def count_by_status(self) -> dict[str, int]:
+        """Return DLQ entry counts grouped by dlq_status."""
+        stmt = select(DeadLetterTask.dlq_status, func.count()).group_by(DeadLetterTask.dlq_status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(st): int(cnt) for st, cnt in rows}

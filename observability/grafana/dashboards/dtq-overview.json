@@ -1,0 +1,60 @@
+{
+  "uid": "dtq-overview",
+  "title": "Distributed Task Queue Overview",
+  "tags": ["dtq", "overview"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Broker Available",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_broker_available", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active SSE Streams",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "sum(dtq_sse_active_connections)", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total Tasks Succeeded (PG)",
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_workers_tasks_succeeded_total", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Unresolved DLQ Entries",
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_dlq_entries{dlq_status=\"UNRESOLVED\"}", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Queue Depth by Priority",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_queue_depth", "legendFormat": "{{priority}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Tasks by Status",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_tasks_by_status", "legendFormat": "{{status}}", "refId": "A" }]
+    }
+  ]
+}

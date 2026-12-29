@@ -91,3 +91,12 @@ class DLQReplayConflictError(DTQError):
         self.task_id = task_id
         self.reason = reason
         super().__init__(reason)
+
+
+class DLQDiscardConflictError(DTQError):
+    """Raised when a dead-letter task cannot be discarded in its current state."""
+
+    def __init__(self, task_id: uuid.UUID, reason: str) -> None:
+        self.task_id = task_id
+        self.reason = reason
+        super().__init__(reason)

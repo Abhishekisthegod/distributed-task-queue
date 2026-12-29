@@ -1,5 +1,5 @@
-# Local development stack (Phase 5: API + scalable Worker + scalable Scheduler + Postgres + Redis).
-# Optional Prometheus/Grafana observability profile is added in Phase 6.
+# Local development stack (Phase 6: API + Dashboard + SSE + Metrics + scalable Worker/Scheduler + Postgres + Redis).
+# Start optional Prometheus & Grafana with: docker compose --profile observability up -d
 
 services:
   postgres:
@@ -28,12 +28,16 @@ services:
     command:
       [
         "redis-server",
+        "--save",
+        "",
         "--appendonly",
         "yes",
         "--appendfsync",
         "everysec",
         "--maxmemory-policy",
         "noeviction",
+        "--latency-monitor-threshold",
+        "50",
       ]
     ports:
       - "${REDIS_PORT:-6379}:6379"
@@ -79,8 +83,32 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
       REDIS_URL: redis://redis:6379/0
+      REDIS_CONNECT_TIMEOUT_SECONDS: ${REDIS_CONNECT_TIMEOUT_SECONDS:-5.0}
+      REDIS_SOCKET_TIMEOUT_SECONDS: ${REDIS_SOCKET_TIMEOUT_SECONDS:-5.0}
       AUTH_ENABLED: ${AUTH_ENABLED:-false}
       API_KEY: ${API_KEY:-}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-dtq}
+      DASHBOARD_ENABLED: ${DASHBOARD_ENABLED:-true}
+      DASHBOARD_SESSION_TTL: ${DASHBOARD_SESSION_TTL:-28800}
+      DASHBOARD_COOKIE_SECURE: ${DASHBOARD_COOKIE_SECURE:-false}
+      DASHBOARD_SESSION_COOKIE_NAME: ${DASHBOARD_SESSION_COOKIE_NAME:-dtq_session}
+      DASHBOARD_BOOTSTRAP_ADMIN_USERNAME: ${DASHBOARD_BOOTSTRAP_ADMIN_USERNAME:-}
+      DASHBOARD_BOOTSTRAP_ADMIN_PASSWORD: ${DASHBOARD_BOOTSTRAP_ADMIN_PASSWORD:-}
+      DASHBOARD_BOOTSTRAP_ADMIN_PASSWORD_HASH: ${DASHBOARD_BOOTSTRAP_ADMIN_PASSWORD_HASH:-}
+      DASHBOARD_VIEWER_USERNAME: ${DASHBOARD_VIEWER_USERNAME:-}
+      DASHBOARD_VIEWER_PASSWORD: ${DASHBOARD_VIEWER_PASSWORD:-}
+      DASHBOARD_VIEWER_PASSWORD_HASH: ${DASHBOARD_VIEWER_PASSWORD_HASH:-}
+      DASHBOARD_LOGIN_RATE_LIMIT: ${DASHBOARD_LOGIN_RATE_LIMIT:-10}
+      DASHBOARD_LOGIN_RATE_WINDOW_SECONDS: ${DASHBOARD_LOGIN_RATE_WINDOW_SECONDS:-300}
+      DASHBOARD_CSRF_ENABLED: ${DASHBOARD_CSRF_ENABLED:-true}
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
+      METRICS_CACHE_TTL_SECONDS: ${METRICS_CACHE_TTL_SECONDS:-5.0}
+      METRICS_AUTH_REQUIRED: ${METRICS_AUTH_REQUIRED:-false}
+      METRICS_API_KEY: ${METRICS_API_KEY:-}
+      SSE_POLL_INTERVAL_SECONDS: ${SSE_POLL_INTERVAL_SECONDS:-1.0}
+      SSE_KEEPALIVE_SECONDS: ${SSE_KEEPALIVE_SECONDS:-15.0}
+      SSE_MAX_BATCH_SIZE: ${SSE_MAX_BATCH_SIZE:-100}
+      SSE_MAX_CONNECTIONS: ${SSE_MAX_CONNECTIONS:-50}
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:
@@ -119,11 +147,13 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
       REDIS_URL: redis://redis:6379/0
+      REDIS_CONNECT_TIMEOUT_SECONDS: ${REDIS_CONNECT_TIMEOUT_SECONDS:-5.0}
+      REDIS_SOCKET_TIMEOUT_SECONDS: ${REDIS_SOCKET_TIMEOUT_SECONDS:-5.0}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-dtq}
       WORKER_QUEUES: ${WORKER_QUEUES:-HIGH,MEDIUM,LOW}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
-      WORKER_HEARTBEAT_TTL_SECONDS: ${WORKER_HEARTBEAT_TTL_SECONDS:-15}
+      WORKER_HEARTBEAT_TTL_SECONDS: ${WORKER_HEARTBEAT_TTL_SECONDS:-30}
       TASK_LEASE_TTL_SECONDS: ${TASK_LEASE_TTL_SECONDS:-30}
       WORKER_SHUTDOWN_GRACE_SECONDS: ${WORKER_SHUTDOWN_GRACE_SECONDS:-30}
       SYNC_CANCEL_GRACE_SECONDS: ${SYNC_CANCEL_GRACE_SECONDS:-2}
@@ -146,7 +176,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import datetime, os, pathlib, sys; p = pathlib.Path(os.getenv('WORKER_HEARTBEAT_FILE', '/tmp/dtq_worker_heartbeat')); max_age = float(os.getenv('WORKER_HEARTBEAT_TTL_SECONDS', '15')); ts = datetime.datetime.fromisoformat(p.read_text(encoding='utf-8').strip()); age = (datetime.datetime.now(datetime.UTC) - ts).total_seconds(); sys.exit(0 if age <= max_age else 1)",
+          "import datetime, os, pathlib, sys; p = pathlib.Path(os.getenv('WORKER_HEARTBEAT_FILE', '/tmp/dtq_worker_heartbeat')); max_age = float(os.getenv('WORKER_HEARTBEAT_TTL_SECONDS', '30')); ts = datetime.datetime.fromisoformat(p.read_text(encoding='utf-8').strip()); age = (datetime.datetime.now(datetime.UTC) - ts).total_seconds(); sys.exit(0 if age <= max_age else 1)",
         ]
       interval: 10s
       timeout: 5s
@@ -169,6 +199,8 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
       REDIS_URL: redis://redis:6379/0
+      REDIS_CONNECT_TIMEOUT_SECONDS: ${REDIS_CONNECT_TIMEOUT_SECONDS:-5.0}
+      REDIS_SOCKET_TIMEOUT_SECONDS: ${REDIS_SOCKET_TIMEOUT_SECONDS:-5.0}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-dtq}
       DEFAULT_BASE_BACKOFF_SECONDS: ${DEFAULT_BASE_BACKOFF_SECONDS:-2.0}
       DEFAULT_MAX_BACKOFF_SECONDS: ${DEFAULT_MAX_BACKOFF_SECONDS:-300.0}
@@ -180,8 +212,8 @@ services:
       OUTBOX_POLL_INTERVAL_SECONDS: ${OUTBOX_POLL_INTERVAL_SECONDS:-2.0}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-50}
       WORKER_HEALTH_POLL_INTERVAL_SECONDS: ${WORKER_HEALTH_POLL_INTERVAL_SECONDS:-5.0}
-      WORKER_HEALTH_STALE_AFTER_SECONDS: ${WORKER_HEALTH_STALE_AFTER_SECONDS:-30.0}
-      SCHEDULER_HEARTBEAT_TTL_SECONDS: ${SCHEDULER_HEARTBEAT_TTL_SECONDS:-15}
+      WORKER_HEALTH_STALE_AFTER_SECONDS: ${WORKER_HEALTH_STALE_AFTER_SECONDS:-60.0}
+      SCHEDULER_HEARTBEAT_TTL_SECONDS: ${SCHEDULER_HEARTBEAT_TTL_SECONDS:-30}
       SCHEDULER_HEARTBEAT_FILE: /tmp/dtq_scheduler_heartbeat
     depends_on:
       postgres:
@@ -196,13 +228,65 @@ services:
           "CMD",
           "python",
           "-c",
-          "import datetime, os, pathlib, sys; p = pathlib.Path(os.getenv('SCHEDULER_HEARTBEAT_FILE', '/tmp/dtq_scheduler_heartbeat')); max_age = float(os.getenv('SCHEDULER_HEARTBEAT_TTL_SECONDS', '15')); ts = datetime.datetime.fromisoformat(p.read_text(encoding='utf-8').strip()); age = (datetime.datetime.now(datetime.UTC) - ts).total_seconds(); sys.exit(0 if age <= max_age else 1)",
+          "import datetime, os, pathlib, sys; p = pathlib.Path(os.getenv('SCHEDULER_HEARTBEAT_FILE', '/tmp/dtq_scheduler_heartbeat')); max_age = float(os.getenv('SCHEDULER_HEARTBEAT_TTL_SECONDS', '30')); ts = datetime.datetime.fromisoformat(p.read_text(encoding='utf-8').strip()); age = (datetime.datetime.now(datetime.UTC) - ts).total_seconds(); sys.exit(0 if age <= max_age else 1)",
         ]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 15s
 
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: dtq-prometheus
+    profiles: ["observability"]
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: dtq-grafana
+    profiles: ["observability"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
 volumes:
   postgres_data:
   redis_data:
+  prometheus_data:
+  grafana_data:

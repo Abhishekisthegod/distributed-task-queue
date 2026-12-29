@@ -19,7 +19,7 @@ class RedisManager:
             settings.redis_url,
             decode_responses=True,
             socket_connect_timeout=settings.redis_connect_timeout_seconds,
-            socket_timeout=settings.redis_connect_timeout_seconds,
+            socket_timeout=settings.redis_socket_timeout_seconds,
             health_check_interval=30,
         )
         self.client: Redis = Redis(connection_pool=self.pool)

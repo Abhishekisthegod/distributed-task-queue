@@ -157,7 +157,7 @@ class SchedulerRunner:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=interval_seconds)
 
     async def _heartbeat_loop(self) -> None:
-        interval = max(0.5, self._settings.scheduler_heartbeat_ttl_seconds / 3.0)
+        interval = min(5.0, max(0.5, self._settings.scheduler_heartbeat_ttl_seconds / 3.0))
         while not self._stop_event.is_set():
             await self._publish_heartbeat()
             with contextlib.suppress(TimeoutError):

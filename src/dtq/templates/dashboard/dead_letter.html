@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title">Dead Letter Queue</h2>
+      <div class="panel-sub">Inspect failed tasks, tracebacks, and safely replay or discard using DeadLetterService</div>
+    </div>
+    <span class="htmx-indicator" id="dlq-loading">Loading…</span>
+  </div>
+
+  <form class="filter-bar" method="get" action="/dashboard/dlq"
+        hx-get="/dashboard/partials/dlq-table"
+        hx-target="#dlq-table-container"
+        hx-indicator="#dlq-loading">
+    <div class="field">
+      <label for="d-status">DLQ Status</label>
+      <select id="d-status" name="status">
+        <option value="">All</option>
+        {% for s in ['UNRESOLVED', 'REPLAYED', 'DISCARDED'] %}
+        <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="d-reason">Failure Reason</label>
+      <select id="d-reason" name="failure_reason">
+        <option value="">All</option>
+        {% for r in ['MAX_RETRIES_EXCEEDED', 'NON_RETRYABLE_ERROR', 'POISON_PILL', 'TIMEOUT_EXHAUSTED'] %}
+        <option value="{{ r }}" {% if filters.failure_reason == r %}selected{% endif %}>{{ r }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="d-type">Task Type</label>
+      <input id="d-type" name="task_type" type="text" value="{{ filters.task_type }}" placeholder="demo.retryable_fail">
+    </div>
+    <button class="btn btn-primary" type="submit">Apply</button>
+    <a class="btn" href="/dashboard/dlq">Reset</a>
+  </form>
+
+  <div id="dlq-table-container">
+    {% include "partials/dlq_table.html" %}
+  </div>
+</section>
+{% endblock %}

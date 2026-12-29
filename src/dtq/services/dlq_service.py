@@ -19,7 +19,11 @@ from dtq.db.repositories.dlq_repo import DeadLetterRepository
 from dtq.db.repositories.event_repo import TaskEventRepository
 from dtq.db.repositories.task_repo import TaskRepository
 from dtq.domain.enums import DLQStatus, FailureReason, TaskEventType, TaskPriority, TaskStatus
-from dtq.domain.exceptions import DLQNotFoundError, DLQReplayConflictError
+from dtq.domain.exceptions import (
+    DLQDiscardConflictError,
+    DLQNotFoundError,
+    DLQReplayConflictError,
+)
 from dtq.observability.logging import task_id_var
 
 logger = logging.getLogger(__name__)
@@ -262,3 +266,85 @@ class DeadLetterService:
                 "outbox reconciler will converge safely",
                 extra={"error": str(exc)},
             )
+
+    async def discard_task(
+        self,
+        task_id: uuid.UUID,
+        *,
+        resolved_by: str | None = None,
+        notes: str | None = None,
+    ) -> DLQDetailResult:
+        """Atomically transition an UNRESOLVED DLQ entry to DISCARDED.
+
+        Uses row locking + conditional update so concurrent replay vs. discard
+        requests never race or overwrite each other.
+        """
+        now = utc_now()
+        token = task_id_var.set(str(task_id))
+        try:
+            async with self._session.begin():
+                entry = await self._dlq_repo.get_by_task_id(
+                    task_id, for_update=True, populate_existing=True
+                )
+                if entry is None:
+                    raise DLQNotFoundError(task_id)
+                if entry.dlq_status != DLQStatus.UNRESOLVED.value:
+                    raise DLQDiscardConflictError(
+                        task_id,
+                        f"Dead-letter task '{task_id}' cannot be discarded from status "
+                        f"'{entry.dlq_status}'.",
+                    )
+
+                task = await self._task_repo.get_by_id(
+                    task_id, for_update=True, populate_existing=True
+                )
+                if task is None:
+                    raise DLQNotFoundError(task_id)
+                if task.status != TaskStatus.DEAD_LETTER.value or task.lease_token is not None:
+                    raise DLQDiscardConflictError(
+                        task_id,
+                        f"Task '{task_id}' is in status '{task.status}' and cannot be discarded.",
+                    )
+
+                discarded = await self._dlq_repo.mark_discarded_if_unresolved(
+                    task_id,
+                    resolved_by=resolved_by,
+                    notes=notes,
+                    now=now,
+                )
+                if discarded is None:
+                    raise DLQDiscardConflictError(
+                        task_id,
+                        f"Dead-letter task '{task_id}' was already replayed or discarded.",
+                    )
+
+                meta: dict[str, Any] = {
+                    "previous_status": DLQStatus.UNRESOLVED.value,
+                    "new_status": DLQStatus.DISCARDED.value,
+                }
+                if resolved_by is not None:
+                    meta["resolved_by"] = resolved_by
+                if notes is not None:
+                    meta["notes"] = notes
+
+                await self._event_repo.append(
+                    task_id=task_id,
+                    event_type=TaskEventType.DISCARDED,
+                    metadata=meta,
+                    created_at=now,
+                )
+                attempts = await self._attempt_repo.list_by_task_id(task_id)
+                events = await self._event_repo.list_by_task_id(task_id)
+
+            logger.info(
+                "Dead-letter task discarded",
+                extra={"resolved_by": resolved_by},
+            )
+            return DLQDetailResult(
+                entry=discarded,
+                task=task,
+                attempts=attempts,
+                events=events,
+            )
+        finally:
+            task_id_var.reset(token)

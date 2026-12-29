@@ -6,6 +6,7 @@ import hmac
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from redis.exceptions import RedisError
@@ -315,6 +316,10 @@ class TaskService:
         status: TaskStatus | None = None,
         priority: TaskPriority | None = None,
         task_type: str | None = None,
+        task_id: uuid.UUID | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
+        sort_by: str = "created_at",
         order: SortOrder = SortOrder.DESC,
     ) -> TaskListResult:
         """List tasks with SQL-level pagination and filtering."""
@@ -324,6 +329,10 @@ class TaskService:
             status=status,
             priority=priority,
             task_type=task_type,
+            task_id=task_id,
+            created_after=created_after,
+            created_before=created_before,
+            sort_by=sort_by,
             order=order,
         )
         return TaskListResult(items=items, total=total, limit=limit, offset=offset)

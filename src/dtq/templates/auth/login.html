@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · DTQ Operations Console</title>
+  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+  <script src="/static/js/dashboard.js" defer></script>
+</head>
+<body class="login-body">
+  <div class="login-card">
+    <div class="brand" style="border-bottom:none;padding:0 0 18px;margin-bottom:8px;">
+      <div class="brand-mark">DTQ</div>
+      <div>
+        <div class="brand-title">Distributed Task Queue</div>
+        <div class="brand-sub">Operator Dashboard Sign-In</div>
+      </div>
+    </div>
+
+    {% if error %}
+    <div class="banner banner-danger"><span>{{ error }}</span></div>
+    {% endif %}
+
+    {% if not auth_configured %}
+    <div class="banner banner-warning">
+      <span>No bootstrap credentials configured. Set DASHBOARD_BOOTSTRAP_ADMIN_USERNAME and password in environment variables.</span>
+    </div>
+    {% endif %}
+
+    <form method="post" action="/dashboard/login" autocomplete="off">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <div class="field mb-12">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" required autofocus placeholder="operator">
+      </div>
+      <div class="field mb-12">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required placeholder="••••••••">
+      </div>
+      <button class="btn btn-primary btn-block mt-8" type="submit" {% if not auth_configured %}disabled{% endif %}>
+        Sign in
+      </button>
+    </form>
+
+    <div class="mt-12" style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="text-muted small">Argon2id · Redis Sessions · CSRF</span>
+      <button class="btn btn-sm" id="theme-toggle" type="button">Light mode</button>
+    </div>
+  </div>
+</body>
+</html>

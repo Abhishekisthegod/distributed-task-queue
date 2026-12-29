@@ -1,0 +1,68 @@
+{% if not fleet.broker_available %}
+<div class="banner banner-warning">
+  <span>Redis broker unavailable — showing PostgreSQL worker state only (live Redis heartbeat presence unknown).</span>
+</div>
+{% endif %}
+
+<div class="worker-grid">
+  {% if fleet.items %}
+    {% for snap in fleet.items %}
+    {% set w = snap.worker %}
+    {% set util = (w.active_tasks_count / w.max_concurrency * 100) if w.max_concurrency > 0 else 0 %}
+    <div class="worker-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+        <div style="min-width:0;">
+          <div class="mono" style="font-weight:700;word-break:break-all;">{{ w.id }}</div>
+          <div class="small text-muted">{{ w.hostname }} · PID {{ w.pid }}</div>
+        </div>
+        <span class="badge badge-{{ snap.display_status|lower }}">{{ snap.display_status }}</span>
+      </div>
+
+      <div>
+        <div class="progress-meta mb-12" style="margin-bottom:4px;">
+          <span>Concurrency</span>
+          <span class="mono">{{ w.active_tasks_count }} / {{ w.max_concurrency }}</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" data-pct="{{ util|round(0) }}"></div>
+        </div>
+      </div>
+
+      <dl class="kv-list" style="grid-template-columns:130px 1fr;">
+        <dt>PG Status</dt>
+        <dd><span class="badge badge-{{ w.status|lower }}">{{ w.status }}</span></dd>
+        <dt>PG HB Age</dt>
+        <dd class="mono">{{ snap.pg_heartbeat_age_seconds|fmt_age }}</dd>
+        <dt>Redis HB</dt>
+        <dd>
+          {% if snap.redis_heartbeat_present is none %}
+          <span class="text-muted">Unavailable</span>
+          {% elif snap.redis_heartbeat_present %}
+          <span class="badge badge-ok">Present ({{ snap.redis_heartbeat_age_seconds|fmt_age }})</span>
+          {% else %}
+          <span class="badge badge-unhealthy">Expired / Missing</span>
+          {% endif %}
+        </dd>
+        <dt>Uptime</dt>
+        <dd class="mono">{{ snap.uptime_seconds|fmt_age }}</dd>
+        <dt>Queues</dt>
+        <dd>{% for q in w.queues %}<span class="badge badge-{{ q|lower }}" style="margin-right:4px;">{{ q }}</span>{% endfor %}</dd>
+        <dt>Succeeded / Failed</dt>
+        <dd class="mono"><span class="text-success">{{ w.tasks_succeeded }}</span> / <span class="text-danger">{{ w.tasks_failed }}</span></dd>
+      </dl>
+
+      {% set running = active_by_worker.get(w.id, []) %}
+      {% if running %}
+      <div>
+        <div class="small text-muted" style="font-weight:600;margin-bottom:4px;">Currently Assigned Tasks</div>
+        {% for t in running %}
+        <div class="small mono"><a href="/dashboard/tasks/{{ t.id }}">{{ t.id|string|truncate(13, True, '…') }}</a> · {{ t.task_type }}</div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="panel empty-state" style="grid-column:1 / -1;">No workers registered in PostgreSQL yet.</div>
+  {% endif %}
+</div>

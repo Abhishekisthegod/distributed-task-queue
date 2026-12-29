@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="health-grid">
+  <div class="kpi-card">
+    <span class="kpi-label">FastAPI Control Plane</span>
+    <span class="kpi-value text-success" style="font-size:20px;">HEALTHY</span>
+    <span class="kpi-sub">Active SSE streams: {{ sse_connections }}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">PostgreSQL 16</span>
+    <span class="kpi-value {% if summary.db_available %}text-success{% else %}text-danger{% endif %}" style="font-size:20px;">
+      {{ 'HEALTHY' if summary.db_available else 'UNAVAILABLE' }}
+    </span>
+    <span class="kpi-sub">Authoritative task store</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Redis 7 Broker</span>
+    <span class="kpi-value {% if summary.broker_available %}text-success{% else %}text-danger{% endif %}" style="font-size:20px;">
+      {{ 'HEALTHY' if summary.broker_available else 'UNAVAILABLE' }}
+    </span>
+    <span class="kpi-sub">{% if summary.broker_available %}Queues &amp; sessions online{% else %}Degraded read-only PG mode{% endif %}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Worker Fleet</span>
+    <span class="kpi-value" style="font-size:20px;">{{ summary.active_workers }} active</span>
+    <span class="kpi-sub">Unhealthy: {{ summary.unhealthy_workers }}{% if summary.historical_unhealthy_workers %} · Historical unhealthy: {{ summary.historical_unhealthy_workers }}{% endif %} · Stopped: {{ summary.workers_by_status.get('STOPPED', 0) }}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Schedulers</span>
+    <span class="kpi-value" style="font-size:20px;">{% if summary.active_schedulers is not none %}{{ summary.active_schedulers }} online{% else %}Unavailable{% endif %}</span>
+    <span class="kpi-sub">{{ summary.scheduler_last_heartbeat_at.strftime('%H:%M:%S UTC') if summary.scheduler_last_heartbeat_at else 'No recent heartbeat' }}</span>
+  </div>
+  <div class="kpi-card">
+    <span class="kpi-label">Queue Depths</span>
+    {% if summary.queue_depths is not none %}
+    <span class="kpi-value mono" style="font-size:15px;">
+      H:{{ summary.queue_depths.get('HIGH', 0) }} M:{{ summary.queue_depths.get('MEDIUM', 0) }} L:{{ summary.queue_depths.get('LOW', 0) }}
+    </span>
+    <span class="kpi-sub">Delayed: {{ summary.queue_depths.get('delayed', 0) }} · Inflight: {{ summary.queue_depths.get('inflight', 0) }}</span>
+    {% else %}
+    <span class="kpi-value text-danger" style="font-size:16px;">Unavailable</span>
+    <span class="kpi-sub">Redis unreachable</span>
+    {% endif %}
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-header"><h2 class="panel-title">Background Scheduler Heartbeats</h2></div>
+  {% if not summary.broker_available %}
+  <div class="banner banner-warning"><span>Broker unavailable — cannot read scheduler heartbeats from Redis.</span></div>
+  {% elif schedulers %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Scheduler ID</th><th>Last Heartbeat</th><th>TTL</th></tr>
+      </thead>
+      <tbody>
+        {% for s in schedulers %}
+        <tr>
+          <td class="mono">{{ s.scheduler_id }}</td>
+          <td class="mono">{{ s.last_heartbeat_at }}</td>
+          <td class="mono">{{ s.ttl_seconds }}s</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">No active scheduler heartbeats found.</div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-header"><h2 class="panel-title">Recent Operational Errors (PG task_events)</h2></div>
+  <div class="feed-list">
+    {% if recent_errors %}
+      {% for ev in recent_errors %}
+      <div class="feed-item">
+        <span class="badge badge-{{ ev.event_type|lower }}">{{ ev.event_type }}</span>
+        <span class="small">
+          <a class="mono" href="/dashboard/tasks/{{ ev.task_id }}">{{ ev.task_id|string|truncate(13, True, '…') }}</a>
+          {% if ev.worker_id %}<span class="mono text-muted"> · {{ ev.worker_id }}</span>{% endif %}
+          {% if ev.metadata_ %}<span class="mono text-muted"> · {{ ev.metadata_|safe_json }}</span>{% endif %}
+        </span>
+        <span class="mono text-muted">{{ ev.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
+      </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state">No recent failures, lease expirations, or stale writes recorded.</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

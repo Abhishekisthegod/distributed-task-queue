@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dtq.db.models import TaskAttempt, utc_now
@@ -96,3 +96,84 @@ class TaskAttemptRepository:
             .order_by(TaskAttempt.attempt_number.asc())
         )
         return list((await self._session.execute(stmt)).scalars().all())
+
+    async def duration_percentiles_ms(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+        sample_limit: int = 2000,
+    ) -> tuple[float | None, float | None, float | None]:
+        """Return (p50, p95, p99) attempt durations in ms within [since, until].
+
+        Uses native PostgreSQL ``percentile_cont`` when available; falls back
+        to a bounded sample computation on SQLite for unit tests.
+        """
+        dialect = self._session.get_bind().dialect.name
+        if dialect == "postgresql":
+            stmt = select(
+                func.percentile_cont(0.50).within_group(TaskAttempt.duration_ms),
+                func.percentile_cont(0.95).within_group(TaskAttempt.duration_ms),
+                func.percentile_cont(0.99).within_group(TaskAttempt.duration_ms),
+            ).where(
+                TaskAttempt.duration_ms.is_not(None),
+                TaskAttempt.started_at >= since,
+            )
+            if until is not None:
+                stmt = stmt.where(TaskAttempt.started_at <= until)
+            row = (await self._session.execute(stmt)).one()
+            return (
+                round(float(row[0]), 2) if row[0] is not None else None,
+                round(float(row[1]), 2) if row[1] is not None else None,
+                round(float(row[2]), 2) if row[2] is not None else None,
+            )
+
+        sample_stmt = select(TaskAttempt.duration_ms).where(
+            TaskAttempt.duration_ms.is_not(None),
+            TaskAttempt.started_at >= since,
+        )
+        if until is not None:
+            sample_stmt = sample_stmt.where(TaskAttempt.started_at <= until)
+        sample_stmt = sample_stmt.order_by(TaskAttempt.duration_ms.asc()).limit(sample_limit)
+        values = [
+            int(v)
+            for v in (await self._session.execute(sample_stmt)).scalars().all()
+            if v is not None
+        ]
+        if not values:
+            return None, None, None
+
+        def _pct(p: float) -> float:
+            idx = max(0, min(len(values) - 1, round(p * (len(values) - 1))))
+            return float(values[idx])
+
+        return _pct(0.50), _pct(0.95), _pct(0.99)
+
+    async def count_by_status_since(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+    ) -> dict[str, int]:
+        """Return attempt counts grouped by status within [since, until]."""
+        stmt = select(TaskAttempt.status, func.count()).where(TaskAttempt.started_at >= since)
+        if until is not None:
+            stmt = stmt.where(TaskAttempt.started_at <= until)
+        stmt = stmt.group_by(TaskAttempt.status)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(st): int(cnt) for st, cnt in rows}
+
+    async def count_failed_tasks_since(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+    ) -> int:
+        """Return distinct task count with FAILED or TIMED_OUT attempts in [since, until]."""
+        stmt = select(func.count(func.distinct(TaskAttempt.task_id))).where(
+            TaskAttempt.status.in_([AttemptStatus.FAILED.value, AttemptStatus.TIMED_OUT.value]),
+            TaskAttempt.started_at >= since,
+        )
+        if until is not None:
+            stmt = stmt.where(TaskAttempt.started_at <= until)
+        return int((await self._session.execute(stmt)).scalar_one())

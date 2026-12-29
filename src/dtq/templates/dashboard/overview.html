@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not summary.broker_available %}
+<div class="banner banner-warning">
+  <span>Redis broker is unreachable. Queue depths are unavailable; PostgreSQL state remains authoritative.</span>
+</div>
+{% endif %}
+
+<div id="kpi-container" hx-get="/dashboard/partials/kpis" hx-trigger="refresh-kpis, every 15s" hx-swap="innerHTML">
+  {% include "partials/kpi_cards.html" %}
+</div>
+
+<div class="chart-grid">
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Queue Depth by Priority</h2>
+        <div class="panel-sub">Live Redis snapshot</div>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="chart-queue-depths"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Task Throughput (Last 1h)</h2>
+        <div class="panel-sub">PostgreSQL 5-minute buckets</div>
+      </div>
+      <a class="btn btn-sm" href="/dashboard/analytics">Full Analytics</a>
+    </div>
+    <div class="chart-box"><canvas id="chart-throughput"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Success vs Failure (Last 1h)</h2>
+        <div class="panel-sub">Completed attempt outcomes</div>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="chart-success-failure"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2 class="panel-title">Task Status Distribution</h2>
+        <div class="panel-sub">Authoritative PostgreSQL counts</div>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="chart-status-dist"></canvas></div>
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title">Live Activity Feed</h2>
+      <div class="panel-sub">Streamed from PostgreSQL task_events via safe cursor SSE</div>
+    </div>
+    <a class="btn btn-sm" href="/dashboard/tasks">Open Task Explorer</a>
+  </div>
+  <div class="feed-list" id="live-event-feed">
+    {% if recent_events %}
+      {% for ev in recent_events %}
+      <div class="feed-item">
+        <span class="badge badge-{{ ev.event_type|lower }}">{{ ev.event_type }}</span>
+        <span>
+          <a class="mono" href="/dashboard/tasks/{{ ev.task_id }}">{{ ev.task_id|string|truncate(13, True, '…') }}</a>
+          {% if ev.worker_id %}<span class="text-muted small"> · {{ ev.worker_id }}</span>{% endif %}
+        </span>
+        <span class="text-muted mono">{{ ev.created_at.strftime('%H:%M:%S') }} UTC</span>
+      </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state">No task events recorded yet.</div>
+    {% endif %}
+  </div>
+</section>
+
+<script type="application/json" id="dtq-chart-data">{{ chart_payload|tojson }}</script>
+{% endblock %}

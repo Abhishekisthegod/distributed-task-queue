@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dtq.db.models import TaskEvent, utc_now
@@ -49,3 +50,73 @@ class TaskEventRepository:
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def get_latest_id(self) -> int:
+        """Return the current maximum task_events.id (0 if table is empty)."""
+        stmt = select(func.coalesce(func.max(TaskEvent.id), 0))
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def list_after_id(self, *, after_id: int, limit: int) -> list[TaskEvent]:
+        """Fetch up to limit events with id > after_id ordered by ascending id."""
+        stmt = (
+            select(TaskEvent)
+            .where(TaskEvent.id > after_id)
+            .order_by(TaskEvent.id.asc())
+            .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_by_ids(self, event_ids: Sequence[int]) -> list[TaskEvent]:
+        """Fetch late-committed events matching explicit PK gap IDs."""
+        if not event_ids:
+            return []
+        stmt = select(TaskEvent).where(TaskEvent.id.in_(event_ids)).order_by(TaskEvent.id.asc())
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_in_window(
+        self,
+        *,
+        min_id: int,
+        max_id: int,
+        created_since: datetime,
+        limit: int,
+    ) -> list[TaskEvent]:
+        """Fetch recent overlapping events in [min_id, max_id] for reconnect catch-up."""
+        stmt = (
+            select(TaskEvent)
+            .where(
+                TaskEvent.id >= min_id,
+                TaskEvent.id <= max_id,
+                TaskEvent.created_at >= created_since,
+            )
+            .order_by(TaskEvent.id.asc())
+            .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_recent(
+        self,
+        *,
+        limit: int = 25,
+        event_types: Sequence[TaskEventType] | None = None,
+    ) -> list[TaskEvent]:
+        """Return the most recent task audit events ordered newest-first."""
+        stmt = select(TaskEvent)
+        if event_types:
+            stmt = stmt.where(TaskEvent.event_type.in_([e.value for e in event_types]))
+        stmt = stmt.order_by(TaskEvent.created_at.desc(), TaskEvent.id.desc()).limit(limit)
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_by_type_since(
+        self,
+        *,
+        since: datetime,
+        until: datetime | None = None,
+    ) -> dict[str, int]:
+        """Aggregate event counts by type within [since, until]."""
+        stmt = select(TaskEvent.event_type, func.count()).where(TaskEvent.created_at >= since)
+        if until is not None:
+            stmt = stmt.where(TaskEvent.created_at <= until)
+        stmt = stmt.group_by(TaskEvent.event_type)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(et): int(cnt) for et, cnt in rows}

@@ -1,0 +1,56 @@
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Task ID</th>
+        <th>Type</th>
+        <th>Priority</th>
+        <th>Status</th>
+        <th>Attempts</th>
+        <th>Worker</th>
+        <th>Created (UTC)</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if result.items %}
+        {% for task in result.items %}
+        <tr>
+          <td><a class="mono" href="/dashboard/tasks/{{ task.id }}">{{ task.id|string|truncate(13, True, '…') }}</a></td>
+          <td class="mono">{{ task.task_type }}</td>
+          <td><span class="badge badge-{{ task.priority|lower }}">{{ task.priority }}</span></td>
+          <td><span class="badge badge-{{ task.status|lower }}">{{ task.status }}</span></td>
+          <td class="mono">{{ task.current_attempt }} (retries {{ task.retry_count }}/{{ task.max_retries }})</td>
+          <td class="mono text-muted">{{ task.assigned_worker_id or '—' }}</td>
+          <td class="mono text-muted">{{ task.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+          <td>
+            <div class="action-stack">
+              <a class="btn btn-sm" href="/dashboard/tasks/{{ task.id }}">Inspect</a>
+              {% if is_admin and task.status in ['PENDING', 'QUEUED', 'RETRYING'] %}
+              <form class="inline-form" method="post" action="/dashboard/actions/tasks/{{ task.id }}/cancel" data-confirm="Cancel task {{ task.id }}?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger" type="submit">Cancel</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      {% else %}
+        <tr><td colspan="8" class="empty-state">No tasks match the current filters.</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+<div class="pagination">
+  <span>Showing {{ result.items|length }} of {{ result.total }} tasks (offset {{ result.offset }})</span>
+  <div class="action-stack">
+    {% if result.offset > 0 %}
+    <a class="btn btn-sm" href="/dashboard/tasks?status={{ filters.status }}&priority={{ filters.priority }}&task_type={{ filters.task_type }}&search={{ filters.search }}&created_after={{ filters.created_after }}&created_before={{ filters.created_before }}&sort_by={{ filters.sort_by }}&order={{ filters.order }}&limit={{ result.limit }}&offset={{ [0, result.offset - result.limit]|max }}">Previous</a>
+    {% endif %}
+    {% if result.has_more %}
+    <a class="btn btn-sm" href="/dashboard/tasks?status={{ filters.status }}&priority={{ filters.priority }}&task_type={{ filters.task_type }}&search={{ filters.search }}&created_after={{ filters.created_after }}&created_before={{ filters.created_before }}&sort_by={{ filters.sort_by }}&order={{ filters.order }}&limit={{ result.limit }}&offset={{ result.offset + result.limit }}">Next</a>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,36 @@
+{
+  "uid": "dtq-workers-schedulers",
+  "title": "Worker and Scheduler Health",
+  "tags": ["dtq", "workers", "scheduler"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Workers by Status",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_workers_by_status", "legendFormat": "{{status}}", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Latest Scheduler Heartbeat Age (s)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "time() - dtq_scheduler_last_success_timestamp", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Scheduler & Lifecycle Operations (24h window)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_scheduler_operations_total", "legendFormat": "{{operation}}", "refId": "A" }]
+    }
+  ]
+}

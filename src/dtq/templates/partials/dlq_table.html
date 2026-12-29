@@ -1,0 +1,81 @@
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Task</th>
+        <th>Type / Priority</th>
+        <th>Reason</th>
+        <th>DLQ Status</th>
+        <th>Attempts / Replays</th>
+        <th>Last Error</th>
+        <th>Failed (UTC)</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if result.items %}
+        {% for entry in result.items %}
+        <tr>
+          <td><a class="mono" href="/dashboard/tasks/{{ entry.task_id }}">{{ entry.task_id|string|truncate(13, True, '…') }}</a></td>
+          <td>
+            <div class="mono">{{ entry.task_type }}</div>
+            <span class="badge badge-{{ entry.priority|lower }}">{{ entry.priority }}</span>
+          </td>
+          <td><span class="badge badge-danger">{{ entry.failure_reason }}</span></td>
+          <td>
+            <span class="badge badge-{{ entry.dlq_status|lower }}">{{ entry.dlq_status }}</span>
+            {% if entry.resolved_by %}
+            <div class="small text-muted">by {{ entry.resolved_by }}</div>
+            {% endif %}
+          </td>
+          <td class="mono">{{ entry.total_attempts }} att / {{ entry.replay_count }} replay</td>
+          <td style="max-width:300px;">
+            <div class="small"><strong>{{ entry.last_error_type or 'Error' }}</strong>: {{ entry.last_error_message or '—' }}</div>
+            {% if entry.last_error_traceback %}
+            <details class="traceback-details">
+              <summary>View traceback</summary>
+              <pre class="code-block mt-8">{{ entry.last_error_traceback }}</pre>
+            </details>
+            {% endif %}
+            {% if entry.notes %}
+            <div class="small text-muted mt-8">Notes: {{ entry.notes }}</div>
+            {% endif %}
+          </td>
+          <td class="mono text-muted">{{ entry.failed_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+          <td>
+            {% if is_admin and entry.dlq_status == 'UNRESOLVED' %}
+            <div class="action-stack">
+              <form class="inline-form" method="post" action="/dashboard/actions/dlq/{{ entry.task_id }}/replay" data-confirm="Replay dead-letter task {{ entry.task_id }}?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-success" type="submit">Replay</button>
+              </form>
+              <form class="inline-form" method="post" action="/dashboard/actions/dlq/{{ entry.task_id }}/discard" data-confirm="Discard dead-letter task {{ entry.task_id }}?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="text" name="notes" placeholder="Notes (optional)" style="width:120px;padding:4px 8px;font-size:12px;">
+                <button class="btn btn-sm btn-danger" type="submit">Discard</button>
+              </form>
+            </div>
+            {% else %}
+            <a class="btn btn-sm" href="/dashboard/tasks/{{ entry.task_id }}">Details</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      {% else %}
+        <tr><td colspan="8" class="empty-state">No dead-letter entries match the current filters.</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+<div class="pagination">
+  <span>Showing {{ result.items|length }} of {{ result.total }} DLQ entries</span>
+  <div class="action-stack">
+    {% if result.offset > 0 %}
+    <a class="btn btn-sm" href="/dashboard/dlq?status={{ filters.status }}&failure_reason={{ filters.failure_reason }}&task_type={{ filters.task_type }}&limit={{ result.limit }}&offset={{ [0, result.offset - result.limit]|max }}">Previous</a>
+    {% endif %}
+    {% if result.has_more %}
+    <a class="btn btn-sm" href="/dashboard/dlq?status={{ filters.status }}&failure_reason={{ filters.failure_reason }}&task_type={{ filters.task_type }}&limit={{ result.limit }}&offset={{ result.offset + result.limit }}">Next</a>
+    {% endif %}
+  </div>
+</div>

@@ -40,6 +40,23 @@ class DLQReplayRequest(BaseModel):
         return stripped or None
 
 
+class DLQDiscardRequest(BaseModel):
+    """Optional input body for POST /api/v1/dead-letter-tasks/{task_id}/discard."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    resolved_by: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("resolved_by", "notes")
+    @classmethod
+    def normalize_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+
 class DLQAttemptResponse(BaseModel):
     """Public attempt history record (excludes internal lease_token)."""
 

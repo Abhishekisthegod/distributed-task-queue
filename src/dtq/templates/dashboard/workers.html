@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title">Worker Fleet ({{ fleet.total }})</h2>
+      <div class="panel-sub">Combines authoritative PostgreSQL registry with live Redis heartbeats · CPU/RAM not collected by runtime</div>
+    </div>
+    <span class="htmx-indicator" id="workers-loading">Refreshing…</span>
+  </div>
+
+  <div id="workers-grid-container" hx-get="/dashboard/partials/workers-grid" hx-trigger="every 10s" hx-swap="innerHTML" hx-indicator="#workers-loading">
+    {% include "partials/workers_grid.html" %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title">Scheduler Replicas ({{ fleet.schedulers|length }})</h2>
+      <div class="panel-sub">Live Redis heartbeat keys (&lt;prefix&gt;:scheduler:hb:*)</div>
+    </div>
+  </div>
+  {% if not fleet.broker_available %}
+  <div class="banner banner-warning"><span>Redis broker unavailable; scheduler heartbeats cannot be queried.</span></div>
+  {% elif fleet.schedulers %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Scheduler ID</th>
+          <th>Last Heartbeat (UTC)</th>
+          <th>Key TTL</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in fleet.schedulers %}
+        <tr>
+          <td class="mono">{{ s.scheduler_id }}</td>
+          <td class="mono">{{ s.last_heartbeat_at }}</td>
+          <td class="mono">{{ s.ttl_seconds }}s</td>
+          <td><span class="badge badge-healthy">HEALTHY</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">No active scheduler heartbeats currently registered in Redis.</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title">Task Explorer</h2>
+      <div class="panel-sub">Filter, search by UUID, inspect attempts, and manage eligible tasks</div>
+    </div>
+    <div class="action-stack">
+      <span class="htmx-indicator" id="tasks-loading">Loading…</span>
+      {% if is_admin %}
+      <button class="btn btn-primary" type="button" data-open-modal="submit-task-modal">+ Submit Task</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <form class="filter-bar" method="get" action="/dashboard/tasks"
+        hx-get="/dashboard/partials/tasks-table"
+        hx-target="#tasks-table-container"
+        hx-indicator="#tasks-loading">
+    <div class="field">
+      <label for="f-search">Task UUID</label>
+      <input id="f-search" name="search" type="text" value="{{ filters.search }}" placeholder="00000000-0000-..." style="width:210px;">
+    </div>
+    <div class="field">
+      <label for="f-status">Status</label>
+      <select id="f-status" name="status">
+        <option value="">All</option>
+        {% for s in ['PENDING', 'QUEUED', 'RUNNING', 'RETRYING', 'SUCCEEDED', 'DEAD_LETTER', 'CANCELLED'] %}
+        <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-priority">Priority</label>
+      <select id="f-priority" name="priority">
+        <option value="">All</option>
+        {% for p in ['HIGH', 'MEDIUM', 'LOW'] %}
+        <option value="{{ p }}" {% if filters.priority == p %}selected{% endif %}>{{ p }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-type">Task Type</label>
+      <select id="f-type" name="task_type">
+        <option value="">All</option>
+        {% for t in all_task_types %}
+        <option value="{{ t }}" {% if filters.task_type == t %}selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-after">Created After (ISO UTC)</label>
+      <input id="f-after" name="created_after" type="text" value="{{ filters.created_after }}" placeholder="2026-12-29T00:00:00Z" style="width:185px;">
+    </div>
+    <div class="field">
+      <label for="f-sort">Sort</label>
+      <select id="f-sort" name="sort_by">
+        {% for col in ['created_at', 'updated_at', 'priority', 'status', 'retry_count'] %}
+        <option value="{{ col }}" {% if filters.sort_by == col %}selected{% endif %}>{{ col }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-order">Order</label>
+      <select id="f-order" name="order">
+        <option value="desc" {% if filters.order == 'desc' %}selected{% endif %}>DESC</option>
+        <option value="asc" {% if filters.order == 'asc' %}selected{% endif %}>ASC</option>
+      </select>
+    </div>
+    <button class="btn btn-primary" type="submit">Apply</button>
+    <a class="btn" href="/dashboard/tasks">Reset</a>
+  </form>
+
+  <div id="tasks-table-container">
+    {% include "partials/tasks_table.html" %}
+  </div>
+</section>
+
+{% if is_admin %}
+<dialog class="dtq-modal" id="submit-task-modal">
+  <div class="panel-header">
+    <h2 class="panel-title">Submit Background Task</h2>
+    <button class="btn btn-sm" type="button" data-close-modal>Close</button>
+  </div>
+  <form id="submit-task-form" method="post" action="/dashboard/actions/tasks">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field mb-12">
+      <label for="s-type">Task Type</label>
+      <select id="s-type" name="task_type" required>
+        {% for t in task_types %}
+        <option value="{{ t }}">{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field mb-12">
+      <label for="s-priority">Priority</label>
+      <select id="s-priority" name="priority">
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM" selected>MEDIUM</option>
+        <option value="LOW">LOW</option>
+      </select>
+    </div>
+    <div class="field mb-12">
+      <label for="s-payload">Payload (JSON object)</label>
+      <textarea id="s-payload" class="mono" name="payload_json" rows="5">{"to": "ops@example.com", "subject": "Dashboard smoke test"}</textarea>
+      <span id="payload-validation-error" class="small text-danger"></span>
+    </div>
+    <div class="field mb-12">
+      <label for="s-sched">Scheduled At (optional ISO-8601 UTC)</label>
+      <input id="s-sched" name="scheduled_at" type="text" placeholder="2026-12-29T18:00:00Z">
+    </div>
+    <div class="field mb-12">
+      <label for="s-idem">Idempotency Key (optional)</label>
+      <input id="s-idem" name="idempotency_key" type="text" placeholder="unique-client-key">
+    </div>
+    <div class="action-stack" style="justify-content:flex-end;">
+      <button class="btn" type="button" data-close-modal>Cancel</button>
+      <button class="btn btn-primary" type="submit">Submit Task</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}

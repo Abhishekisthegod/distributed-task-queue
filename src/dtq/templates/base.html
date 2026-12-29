@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{{ title }} · DTQ Operations Console</title>
+  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/chart.umd.min.js" defer></script>
+  <script src="/static/js/dashboard.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">DTQ</div>
+        <div>
+          <div class="brand-title">Task Queue</div>
+          <div class="brand-sub">Operations Console</div>
+        </div>
+      </div>
+
+      <div class="nav-section">Monitoring</div>
+      <a class="nav-link {% if active_nav == 'overview' %}active{% endif %}" href="/dashboard">Overview</a>
+      <a class="nav-link {% if active_nav == 'tasks' %}active{% endif %}" href="/dashboard/tasks">Task Explorer</a>
+      <a class="nav-link {% if active_nav == 'workers' %}active{% endif %}" href="/dashboard/workers">Workers</a>
+      <a class="nav-link {% if active_nav == 'analytics' %}active{% endif %}" href="/dashboard/analytics">Analytics</a>
+
+      <div class="nav-section">Reliability</div>
+      <a class="nav-link {% if active_nav == 'dlq' %}active{% endif %}" href="/dashboard/dlq">Dead Letter Queue</a>
+      <a class="nav-link {% if active_nav == 'health' %}active{% endif %}" href="/dashboard/health">System Health</a>
+
+      <div class="nav-section">Resources</div>
+      <a class="nav-link" href="/docs" target="_blank" rel="noopener">API Docs (OpenAPI)</a>
+
+      <div class="sidebar-footer">
+        <div class="user-pill">
+          <span class="mono">{{ session.username }}</span>
+          <span class="badge badge-{{ session.role.value }}">{{ session.role.value|upper }}</span>
+        </div>
+        <form method="post" action="/dashboard/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn btn-sm btn-block" type="submit">Sign out</button>
+        </form>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="topbar-title">{{ title }}</h1>
+          <span class="live-pill" id="sse-status-pill" title="PostgreSQL SSE event stream">
+            <span class="live-dot"></span>
+            <span id="sse-status-label">Connecting</span>
+          </span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-sm" id="theme-toggle" type="button">Light mode</button>
+          {% if is_admin %}
+          <a class="btn btn-sm btn-primary" href="/dashboard/tasks#submit">Submit Task</a>
+          {% endif %}
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="broker-live-banner" class="banner banner-warning" hidden>
+          <span>Redis broker is currently unavailable. Displaying authoritative PostgreSQL state only.</span>
+        </div>
+        {% if notice %}
+        <div class="banner banner-success"><span>{{ notice }}</span></div>
+        {% endif %}
+        {% if error %}
+        <div class="banner banner-danger"><span>{{ error }}</span></div>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+</body>
+</html>

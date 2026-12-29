@@ -23,6 +23,7 @@ class WorkerHealthTickResult:
 
     marked_unhealthy: int = 0
     skipped_redis_fresh: int = 0
+    skipped_redis_error: int = 0
 
 
 class WorkerHealthMonitorService:
@@ -52,6 +53,7 @@ class WorkerHealthMonitorService:
         stale_before = now - timedelta(seconds=self._settings.worker_health_stale_after_seconds)
         marked = 0
         skipped_redis_fresh = 0
+        skipped_redis_error = 0
 
         async with self._db.session_factory() as session:
             candidates = await WorkerRepository(session).list_potentially_stale(
@@ -60,18 +62,21 @@ class WorkerHealthMonitorService:
 
         for worker in candidates:
             # Cross-check Redis heartbeat so transient PG heartbeat delays do not flap workers.
+            # If Redis itself is unreachable or times out, skip rather than treating the
+            # unknown state as a confirmed missing heartbeat.
             try:
                 redis_hb = await self._heartbeat_store.get_heartbeat(worker.id)
             except (RedisError, OSError, TimeoutError) as exc:
+                skipped_redis_error += 1
                 logger.warning(
-                    "Could not cross-check Redis heartbeat during health scan",
+                    "Could not cross-check Redis heartbeat during health scan; skipping worker",
                     extra={
                         "service_id": self._service_id,
                         "worker_id": worker.id,
                         "error": str(exc),
                     },
                 )
-                redis_hb = None
+                continue
 
             if redis_hb is not None:
                 skipped_redis_fresh += 1
@@ -97,4 +102,5 @@ class WorkerHealthMonitorService:
         return WorkerHealthTickResult(
             marked_unhealthy=marked,
             skipped_redis_fresh=skipped_redis_fresh,
+            skipped_redis_error=skipped_redis_error,
         )

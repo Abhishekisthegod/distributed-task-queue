@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-header">
+    <div>
+      <h2 class="panel-title mono">{{ task.id }}</h2>
+      <div class="panel-sub">{{ task.task_type }} · Created {{ task.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</div>
+    </div>
+    <div class="action-stack">
+      <span class="badge badge-{{ task.priority|lower }}">{{ task.priority }}</span>
+      <span class="badge badge-{{ task.status|lower }}">{{ task.status }}</span>
+      {% if is_admin and cancellable %}
+      <form class="inline-form" method="post" action="/dashboard/actions/tasks/{{ task.id }}/cancel" data-confirm="Cancel task {{ task.id }}?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn btn-sm btn-danger" type="submit">Cancel Task</button>
+      </form>
+      {% endif %}
+      <a class="btn btn-sm" href="/dashboard/tasks">Back to Explorer</a>
+    </div>
+  </div>
+
+  <div class="detail-grid">
+    <dl class="kv-list">
+      <dt>Status</dt><dd><span class="badge badge-{{ task.status|lower }}">{{ task.status }}</span></dd>
+      <dt>Priority</dt><dd><span class="badge badge-{{ task.priority|lower }}">{{ task.priority }}</span></dd>
+      <dt>Task Type</dt><dd class="mono">{{ task.task_type }}</dd>
+      <dt>Assigned Worker</dt><dd class="mono">{{ task.assigned_worker_id or '—' }}</dd>
+      <dt>Retries</dt><dd class="mono">{{ task.retry_count }} / {{ task.max_retries }} (base {{ task.base_backoff_seconds }}s)</dd>
+      <dt>Current Attempt</dt><dd class="mono">{{ task.current_attempt }}</dd>
+      <dt>Fencing Token</dt><dd class="mono">{{ task.fencing_token }}</dd>
+      <dt>Idempotency Key</dt><dd class="mono">{{ task.idempotency_key or '—' }}</dd>
+    </dl>
+    <dl class="kv-list">
+      <dt>Duration</dt><dd class="mono">{{ duration_ms|fmt_ms }}</dd>
+      <dt>Scheduled At</dt><dd class="mono">{{ task.scheduled_at.isoformat() if task.scheduled_at else '—' }}</dd>
+      <dt>Next Run At</dt><dd class="mono">{{ task.next_run_at.isoformat() if task.next_run_at else '—' }}</dd>
+      <dt>Enqueued At</dt><dd class="mono">{{ task.enqueued_at.isoformat() if task.enqueued_at else '—' }}</dd>
+      <dt>Started At</dt><dd class="mono">{{ task.started_at.isoformat() if task.started_at else '—' }}</dd>
+      <dt>Completed At</dt><dd class="mono">{{ task.completed_at.isoformat() if task.completed_at else '—' }}</dd>
+      <dt>Timeout</dt><dd class="mono">{{ task.timeout_seconds }} s</dd>
+      <dt>Correlation ID</dt><dd class="mono">{{ task.correlation_id or '—' }}</dd>
+    </dl>
+  </div>
+</section>
+
+<div class="detail-grid">
+  <section class="panel">
+    <div class="panel-header"><h2 class="panel-title">Sanitized Payload</h2></div>
+    <pre class="code-block">{{ task.payload|safe_json }}</pre>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header"><h2 class="panel-title">Result / Error</h2></div>
+    {% if task.result is not none %}
+    <pre class="code-block">{{ task.result|safe_json }}</pre>
+    {% elif task.error_type or task.error_message %}
+    <div class="banner banner-danger">
+      <span><strong>{{ task.error_type or 'Error' }}</strong>: {{ task.error_message or 'No error message.' }}</span>
+    </div>
+    {% else %}
+    <div class="empty-state">No result or error recorded yet.</div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Attempt History ({{ attempts|length }})</h2>
+    <div class="panel-sub">Fencing tokens shown; internal lease tokens are never exposed</div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Status</th>
+          <th>Worker</th>
+          <th>Fencing</th>
+          <th>Duration</th>
+          <th>Started (UTC)</th>
+          <th>Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if attempts %}
+          {% for a in attempts %}
+          <tr>
+            <td class="mono">{{ a.attempt_number }}</td>
+            <td><span class="badge badge-{{ a.status|lower }}">{{ a.status }}</span></td>
+            <td class="mono">{{ a.worker_id or '—' }}</td>
+            <td class="mono">{{ a.fencing_token }}</td>
+            <td class="mono">{{ a.duration_ms|fmt_ms }}</td>
+            <td class="mono text-muted">{{ a.started_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+            <td>
+              {% if a.error_type or a.error_message %}
+              <div class="small"><strong>{{ a.error_type or 'Error' }}</strong>: {{ a.error_message or '' }}</div>
+              {% if a.error_traceback %}
+              <details class="traceback-details">
+                <summary>Traceback</summary>
+                <pre class="code-block mt-8">{{ a.error_traceback }}</pre>
+              </details>
+              {% endif %}
+              {% else %}
+              <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr><td colspan="7" class="empty-state">No execution attempts yet.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-header"><h2 class="panel-title">Audit Event Timeline ({{ events|length }})</h2></div>
+  <div class="feed-list">
+    {% if events %}
+      {% for ev in events %}
+      <div class="feed-item">
+        <span class="badge badge-{{ ev.event_type|lower }}">{{ ev.event_type }}</span>
+        <span class="small">
+          {% if ev.worker_id %}<span class="mono">{{ ev.worker_id }}</span> · {% endif %}
+          {% if ev.metadata_ %}<span class="mono text-muted">{{ ev.metadata_|safe_json }}</span>{% endif %}
+        </span>
+        <span class="mono text-muted">{{ ev.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</span>
+      </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state">No audit events found.</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

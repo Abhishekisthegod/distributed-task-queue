@@ -8,11 +8,14 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dtq.broker.client import RedisManager
+from dtq.broker.heartbeat import RedisHeartbeatStore
 from dtq.broker.queue import TaskQueueProtocol
 from dtq.config import Settings
 from dtq.db.session import DatabaseManager
 from dtq.services.dlq_service import DeadLetterService
+from dtq.services.metrics_service import MetricsService
 from dtq.services.task_service import TaskService
+from dtq.services.worker_service import WorkerService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -53,6 +56,26 @@ def get_task_service(
 ) -> TaskService:
     """Provide a request-scoped TaskService instance."""
     return TaskService(session=session, settings=settings, queue=queue)
+
+
+def get_heartbeat_store(request: Request) -> RedisHeartbeatStore | None:
+    """Return RedisHeartbeatStore attached during lifespan startup."""
+    store: RedisHeartbeatStore | None = getattr(request.app.state, "heartbeat_store", None)
+    return store
+
+
+def get_metrics_service(request: Request) -> MetricsService:
+    """Return MetricsService attached during lifespan startup."""
+    svc: MetricsService = request.app.state.metrics_service
+    return svc
+
+
+def get_worker_service(
+    session: AsyncSession = Depends(get_db_session),
+    heartbeat_store: RedisHeartbeatStore | None = Depends(get_heartbeat_store),
+) -> WorkerService:
+    """Provide a request-scoped WorkerService instance."""
+    return WorkerService(session=session, heartbeat_store=heartbeat_store)
 
 
 def get_dlq_service(

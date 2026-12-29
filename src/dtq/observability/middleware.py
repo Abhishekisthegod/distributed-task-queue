@@ -1,4 +1,4 @@
-"""HTTP middlewares: request correlation ID logging and optional X-API-Key auth."""
+"""HTTP middlewares: request correlation ID, security headers, metrics, and X-API-Key auth."""
 
 from __future__ import annotations
 
@@ -17,11 +17,41 @@ from dtq.observability.logging import request_id_var
 
 logger = logging.getLogger("dtq.http")
 
-EXEMPT_AUTH_PATHS = frozenset({"/healthz", "/readyz", "/docs", "/redoc", "/openapi.json"})
+EXEMPT_AUTH_PATHS = frozenset(
+    {
+        "/",
+        "/healthz",
+        "/readyz",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/metrics",
+        "/api/v1/events/stream",
+    }
+)
+EXEMPT_AUTH_PREFIXES = ("/dashboard", "/static")
+
+_DASHBOARD_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "font-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+def _is_exempt_from_api_key(path: str) -> bool:
+    if path in EXEMPT_AUTH_PATHS:
+        return True
+    return any(path == p or path.startswith(f"{p}/") for p in EXEMPT_AUTH_PREFIXES)
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
-    """Attach a correlation X-Request-ID and emit structured access logs."""
+    """Attach X-Request-ID, record low-cardinality metrics, apply security headers."""
 
     async def dispatch(
         self,
@@ -35,13 +65,34 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         finally:
-            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            duration_s = time.perf_counter() - start
+            duration_ms = round(duration_s * 1000, 2)
             request_id_var.reset(token)
 
         response.headers["X-Request-ID"] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        if request.url.path == "/" or request.url.path.startswith("/dashboard"):
+            response.headers.setdefault("Content-Security-Policy", _DASHBOARD_CSP)
 
-        # Skip noisy probe access logs unless they fail.
-        if request.url.path not in {"/healthz", "/readyz"} or response.status_code >= 400:
+        # Record low-cardinality HTTP metrics using FastAPI route template.
+        registry = getattr(request.app.state, "metrics_registry", None)
+        if registry is not None and not request.url.path.startswith("/static"):
+            route_obj = request.scope.get("route")
+            route_template = getattr(route_obj, "path", "unmatched")
+            registry.record_http_request(
+                method=request.method,
+                route_template=str(route_template),
+                status_code=response.status_code,
+                duration_seconds=duration_s,
+            )
+
+        # Skip noisy probe/static access logs unless they fail.
+        if (
+            request.url.path not in {"/healthz", "/readyz", "/metrics"}
+            and not request.url.path.startswith("/static")
+        ) or response.status_code >= 400:
             logger.info(
                 "HTTP request completed",
                 extra={
@@ -56,12 +107,11 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 class OptionalAPIKeyMiddleware(BaseHTTPMiddleware):
-    """Enforce X-API-Key authentication when AUTH_ENABLED=true.
+    """Enforce X-API-Key authentication for REST APIs when AUTH_ENABLED=true.
 
-    Engineering decision:
-        Disabled by default in development for frictionless local demos, and
-        uses constant-time comparison (secrets.compare_digest) when enabled.
-        Health probes and OpenAPI docs remain exempt.
+    Dashboard routes (/dashboard*, /static*, /) use separate browser-based
+    Argon2id login + Redis session auth + CSRF protection. SSE and /metrics
+    enforce their own explicit auth policies inside their route dependencies.
     """
 
     def __init__(self, app: ASGIApp, *, enabled: bool, api_key: str) -> None:
@@ -74,7 +124,7 @@ class OptionalAPIKeyMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        if not self.enabled or request.url.path in EXEMPT_AUTH_PATHS:
+        if not self.enabled or _is_exempt_from_api_key(request.url.path):
             return await call_next(request)
 
         provided = request.headers.get("X-API-Key", "")

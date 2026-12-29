@@ -1,0 +1,44 @@
+{
+  "uid": "dtq-failures-dlq",
+  "title": "Failure, Retry and DLQ Monitoring",
+  "tags": ["dtq", "dlq", "retries"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "DLQ Entries by Status",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_dlq_entries", "legendFormat": "{{dlq_status}}", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Retries Scheduled (24h rolling PG snapshot)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_task_retries_total", "legendFormat": "retries_24h", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Aggregate Failed Tasks Across Workers",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_workers_tasks_failed_total", "legendFormat": "failed_total", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Lease Expirations & DLQ Escalations (24h)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "dtq-prometheus" },
+      "targets": [{ "expr": "dtq_scheduler_operations_total{operation=~\"lease_expired|moved_to_dlq|discarded|replayed\"}", "legendFormat": "{{operation}}", "refId": "A" }]
+    }
+  ]
+}

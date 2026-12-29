@@ -9,13 +9,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from dtq.api.deps import get_dlq_service
 from dtq.api.schemas.dead_letter import (
     DLQDetailResponse,
+    DLQDiscardRequest,
     DLQEntryResponse,
     DLQListResponse,
     DLQReplayRequest,
 )
 from dtq.api.schemas.task import SortOrder
 from dtq.domain.enums import DLQStatus, FailureReason, TaskPriority
-from dtq.domain.exceptions import DLQNotFoundError, DLQReplayConflictError
+from dtq.domain.exceptions import (
+    DLQDiscardConflictError,
+    DLQNotFoundError,
+    DLQReplayConflictError,
+)
 from dtq.services.dlq_service import DeadLetterService
 
 router = APIRouter(prefix="/api/v1/dead-letter-tasks", tags=["dead-letter-queue"])
@@ -107,6 +112,49 @@ async def replay_dead_letter_task(
             detail=str(exc),
         ) from exc
     except DLQReplayConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    return DLQDetailResponse.from_bundle(
+        entry=detail.entry,
+        task=detail.task,
+        attempts=detail.attempts,
+        events=detail.events,
+    )
+
+
+@router.post(
+    "/{task_id}/discard",
+    response_model=DLQDetailResponse,
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "Dead-letter entry not found."},
+        status.HTTP_409_CONFLICT: {
+            "description": "Dead-letter entry cannot be discarded in its current state.",
+        },
+    },
+)
+async def discard_dead_letter_task(
+    task_id: uuid.UUID,
+    body: DLQDiscardRequest | None = None,
+    service: DeadLetterService = Depends(get_dlq_service),
+) -> DLQDetailResponse:
+    """Explicitly discard an UNRESOLVED dead-letter task atomically."""
+    resolved_by = body.resolved_by if body is not None else None
+    notes = body.notes if body is not None else None
+    try:
+        detail = await service.discard_task(
+            task_id,
+            resolved_by=resolved_by,
+            notes=notes,
+        )
+    except DLQNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except DLQDiscardConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
