@@ -1,0 +1,208 @@
+# Local development stack (Phase 5: API + scalable Worker + scalable Scheduler + Postgres + Redis).
+# Optional Prometheus/Grafana observability profile is added in Phase 6.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dtq-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dtq}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dtq_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-dtq}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dtq} -d ${POSTGRES_DB:-dtq}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: dtq-redis
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "everysec",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dtq-migrate
+    restart: "no"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dtq-api
+    restart: unless-stopped
+    stop_grace_period: 20s
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
+      REDIS_URL: redis://redis:6379/0
+      AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      API_KEY: ${API_KEY:-}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 35s
+    command: ["python", "-m", "dtq.worker.main"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-dtq}
+      WORKER_QUEUES: ${WORKER_QUEUES:-HIGH,MEDIUM,LOW}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
+      WORKER_HEARTBEAT_TTL_SECONDS: ${WORKER_HEARTBEAT_TTL_SECONDS:-15}
+      TASK_LEASE_TTL_SECONDS: ${TASK_LEASE_TTL_SECONDS:-30}
+      WORKER_SHUTDOWN_GRACE_SECONDS: ${WORKER_SHUTDOWN_GRACE_SECONDS:-30}
+      SYNC_CANCEL_GRACE_SECONDS: ${SYNC_CANCEL_GRACE_SECONDS:-2}
+      DEFAULT_MAX_RETRIES: ${DEFAULT_MAX_RETRIES:-3}
+      DEFAULT_BASE_BACKOFF_SECONDS: ${DEFAULT_BASE_BACKOFF_SECONDS:-2.0}
+      DEFAULT_MAX_BACKOFF_SECONDS: ${DEFAULT_MAX_BACKOFF_SECONDS:-300.0}
+      RETRY_JITTER_RATIO: ${RETRY_JITTER_RATIO:-0.2}
+      RETRYABLE_EXCEPTION_TYPES: ${RETRYABLE_EXCEPTION_TYPES:-}
+      WORKER_HEARTBEAT_FILE: /tmp/dtq_worker_heartbeat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import datetime, os, pathlib, sys; p = pathlib.Path(os.getenv('WORKER_HEARTBEAT_FILE', '/tmp/dtq_worker_heartbeat')); max_age = float(os.getenv('WORKER_HEARTBEAT_TTL_SECONDS', '15')); ts = datetime.datetime.fromisoformat(p.read_text(encoding='utf-8').strip()); age = (datetime.datetime.now(datetime.UTC) - ts).total_seconds(); sys.exit(0 if age <= max_age else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 20s
+    command: ["python", "-m", "dtq.scheduler.main"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dtq}:${POSTGRES_PASSWORD:-dtq_dev_password}@postgres:5432/${POSTGRES_DB:-dtq}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-dtq}
+      DEFAULT_BASE_BACKOFF_SECONDS: ${DEFAULT_BASE_BACKOFF_SECONDS:-2.0}
+      DEFAULT_MAX_BACKOFF_SECONDS: ${DEFAULT_MAX_BACKOFF_SECONDS:-300.0}
+      RETRY_JITTER_RATIO: ${RETRY_JITTER_RATIO:-0.2}
+      SCHEDULER_POLL_INTERVAL_SECONDS: ${SCHEDULER_POLL_INTERVAL_SECONDS:-1.0}
+      SCHEDULER_BATCH_SIZE: ${SCHEDULER_BATCH_SIZE:-50}
+      REAPER_POLL_INTERVAL_SECONDS: ${REAPER_POLL_INTERVAL_SECONDS:-2.0}
+      REAPER_BATCH_SIZE: ${REAPER_BATCH_SIZE:-50}
+      OUTBOX_POLL_INTERVAL_SECONDS: ${OUTBOX_POLL_INTERVAL_SECONDS:-2.0}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-50}
+      WORKER_HEALTH_POLL_INTERVAL_SECONDS: ${WORKER_HEALTH_POLL_INTERVAL_SECONDS:-5.0}
+      WORKER_HEALTH_STALE_AFTER_SECONDS: ${WORKER_HEALTH_STALE_AFTER_SECONDS:-30.0}
+      SCHEDULER_HEARTBEAT_TTL_SECONDS: ${SCHEDULER_HEARTBEAT_TTL_SECONDS:-15}
+      SCHEDULER_HEARTBEAT_FILE: /tmp/dtq_scheduler_heartbeat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import datetime, os, pathlib, sys; p = pathlib.Path(os.getenv('SCHEDULER_HEARTBEAT_FILE', '/tmp/dtq_scheduler_heartbeat')); max_age = float(os.getenv('SCHEDULER_HEARTBEAT_TTL_SECONDS', '15')); ts = datetime.datetime.fromisoformat(p.read_text(encoding='utf-8').strip()); age = (datetime.datetime.now(datetime.UTC) - ts).total_seconds(); sys.exit(0 if age <= max_age else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  postgres_data:
+  redis_data:

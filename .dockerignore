@@ -1,0 +1,15 @@
+# Python / Docker build context exclusions
+.git/
+.gitignore
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.db
+*.sqlite3
+tests/
+docs/

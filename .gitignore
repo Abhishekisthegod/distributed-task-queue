@@ -1,0 +1,40 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment files & secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Local databases, dumps, and Redis persistence files
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+dump.rdb
+appendonly.aof
+appendonlydir/
+
+# Logs, IDE & OS files
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
